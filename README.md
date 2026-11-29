@@ -113,6 +113,9 @@ hyprctl plugin load "$(realpath libhyprtasking.so)"
 - Workspace Transitioning:
     - Open the overlay, then use **right click** to switch to a workspace
     - Use the directional dispatchers `hyprtasking:move` to switch to a workspace
+    - In the grid layout with more than one layer, **scroll** (mouse wheel or touchpad)
+      over the open overlay to switch layers. Scrolling is not passed to the windows
+      underneath while the overlay is open.
     - With `jump.enabled` enabled, press the label shown over a workspace to jump to it
       (`1`-`9`, `0`, then `a`-`z`). Set `jump.show_workspace_names` to display
       workspace names such as `A1` instead of the keyboard jump labels.
