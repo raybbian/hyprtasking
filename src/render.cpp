@@ -80,10 +80,10 @@ void render_workspace_at_box(
     // renderWorkspace derives scale = box.w / pixelSize and translate = box.pos, and
     // applies the translate BEFORE the scale, so pre-divide the position by the scale.
     // Geometry is in pixel (untransformed) space, so swap w/h for rotated monitors.
+    // renderWorkspace in Hyprland 0.57+ expects geometry in transformed space
+    // (m_transformedSize) and applies translate BEFORE scale, so pre-divide pos by scale.
     const float ws_scale = box.w / monitor->m_transformedSize.x;
     CBox render_box = {box.pos() / ws_scale, box.size()};
-    if (monitor->m_transform % 2 == 1)
-        std::swap(render_box.w, render_box.h);
 
     // Hyprland only fully renders the monitor's active workspace, so make this one
     // active+visible while we render it. The caller restores the original active ws.
