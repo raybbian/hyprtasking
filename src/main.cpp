@@ -1,5 +1,6 @@
 #include <linux/input-event-codes.h>
 
+#include <chrono>
 #include <cmath>
 
 #include <hyprland/src/Compositor.hpp>
@@ -468,10 +469,56 @@ static void on_mouse_move(Vector2D c, Event::SCallbackInfo& info) {
     info.cancelled = ht_manager->on_mouse_move();
 }
 
+// Scrolling over the open grid overview switches layers instead of scrolling whatever
+// window happens to be under the cursor. Returns true if the event was handled here.
+//
+// A mouse wheel sends one event per notch with a large delta, a touchpad sends a stream
+// of small ones, so deltas are added up until they amount to about one wheel notch, and
+// layer changes are spaced out so that one swipe does not run through several layers.
+static bool scroll_grid_layers(const IPointer::SAxisEvent& e) {
+    static constexpr double NOTCH = 15.0;
+    static constexpr auto MIN_INTERVAL = std::chrono::milliseconds(250);
+    static constexpr auto IDLE_RESET = std::chrono::milliseconds(300);
+
+    static double accumulated = 0.0;
+    static std::chrono::steady_clock::time_point last_event;
+    static std::chrono::steady_clock::time_point last_change;
+
+    const PHTVIEW cursor_view = ht_manager->get_view_from_cursor();
+    if (cursor_view == nullptr || !cursor_view->active)
+        return false;
+    if (cursor_view->layout->layout_name() != "grid")
+        return false;
+
+    // From here on the event belongs to the overview, even if it changes nothing.
+    if (e.axis != WL_POINTER_AXIS_VERTICAL_SCROLL)
+        return true;
+    if (HTConfig::value<Config::INTEGER>("grid:layers") <= 1)
+        return true;
+
+    const auto now = std::chrono::steady_clock::now();
+    if (now - last_event > IDLE_RESET)
+        accumulated = 0.0;
+    last_event = now;
+
+    accumulated += e.delta;
+    if (std::abs(accumulated) < NOTCH)
+        return true;
+
+    const bool forward = accumulated > 0.0;
+    accumulated = 0.0;
+    if (now - last_change < MIN_INTERVAL)
+        return true;
+    last_change = now;
+
+    change_layer(forward ? "+1" : "-1", false);
+    return true;
+}
+
 static void on_mouse_axis(IPointer::SAxisEvent e, Event::SCallbackInfo& info) {
     if (ht_manager == nullptr)
         return;
-    info.cancelled = ht_manager->on_mouse_axis(e.delta);
+    info.cancelled = ht_manager->on_mouse_axis(e.delta) || scroll_grid_layers(e);
 }
 
 static void on_swipe_begin(IPointer::SSwipeBeginEvent e, Event::SCallbackInfo& info) {
