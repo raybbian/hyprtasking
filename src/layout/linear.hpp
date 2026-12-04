@@ -1,5 +1,8 @@
 #pragma once
 
+#include <cstddef>
+#include <vector>
+
 #include "../types.hpp"
 #include "layout_base.hpp"
 
@@ -11,6 +14,11 @@ class HTLayoutLinear: public HTLayoutBase {
     PHLANIMVAR<float> dim_opacity;
 
     bool rendering_standard_ws;
+
+    std::vector<WORKSPACEID> collect_monitor_workspaces(const PHLMONITOR& monitor) const;
+    float effective_height(const PHLMONITOR& monitor, size_t ws_count) const;
+    float effective_height(const PHLMONITOR& monitor) const;
+    CBox calculate_ws_box_for_height(int x, int y, HTViewStage stage, float height);
 
   public:
     HTLayoutLinear(VIEWID view_id);
