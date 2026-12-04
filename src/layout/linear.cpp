@@ -1,13 +1,13 @@
 #include "linear.hpp"
 
+#include <algorithm>
+#include <hyprland/src/animation/AnimationManager.hpp>
 #include <hyprland/src/Compositor.hpp>
 #include <hyprland/src/config/ConfigManager.hpp>
 #include <hyprland/src/config/ConfigValue.hpp>
-#include <hyprland/src/helpers/MiscFunctions.hpp>
-#include <hyprland/src/animation/AnimationManager.hpp>
 #include <hyprland/src/config/shared/animation/AnimationTree.hpp>
-#include <hyprland/src/animation/WorkspaceAnimationController.hpp>
 #include <hyprland/src/config/shared/workspace/WorkspaceRuleManager.hpp>
+#include <hyprland/src/helpers/MiscFunctions.hpp>
 #include <hyprland/src/layout/LayoutManager.hpp>
 #include <hyprland/src/managers/input/InputManager.hpp>
 #include <hyprland/src/render/pass/BorderPassElement.hpp>
@@ -16,6 +16,8 @@
 #include <hyprutils/math/Box.hpp>
 #include <hyprutils/utils/ScopeGuard.hpp>
 #include <ranges>
+#include <utility>
+#include <vector>
 
 #include "../config.hpp"
 #include "../globals.hpp"
@@ -48,6 +50,18 @@ HTLayoutLinear::HTLayoutLinear(VIEWID new_view_id) : HTLayoutBase(new_view_id) {
         0.f,
         dim_opacity,
         anim_tree->getAnimationPropertyConfig("fadeDim"),
+        AVARDAMAGE_NONE
+    );
+    Animation::mgr()->createAnimation(
+        Vector2D {0.f, 0.f},
+        static_zero_offset,
+        anim_tree->getAnimationPropertyConfig("workspaces"),
+        AVARDAMAGE_NONE
+    );
+    Animation::mgr()->createAnimation(
+        1.f,
+        static_full_alpha,
+        anim_tree->getAnimationPropertyConfig("workspaces"),
         AVARDAMAGE_NONE
     );
 
@@ -197,16 +211,22 @@ bool HTLayoutLinear::should_manage_mouse() {
 }
 
 bool HTLayoutLinear::should_render_window(PHLWINDOW window) {
-    bool ori_result = HTLayoutBase::should_render_window(window);
-
     const PHLMONITOR monitor = get_monitor();
     if (window == nullptr || monitor == nullptr)
-        return ori_result;
+        return HTLayoutBase::should_render_window(window);
 
     const SP<Layout::ITarget> target = g_layoutManager->dragController()->target();
     if (target != nullptr && window == target->window())
         return false;
 
+    if (rendering_thumbnail_ws != WORKSPACE_INVALID) {
+        if (window->m_workspace == nullptr
+            || get_ws_id(window->m_workspace) != rendering_thumbnail_ws)
+            return false;
+        return HTLayoutBase::should_render_window(window);
+    }
+
+    bool ori_result = HTLayoutBase::should_render_window(window);
     if (rendering_standard_ws)
         return ori_result;
 
@@ -329,28 +349,14 @@ void HTLayoutLinear::render(CRenderContext& ctx) {
     g_pHyprRenderer->damageMonitor(monitor);
     ctx.m_data.pMonitor->m_blurFBShouldRender = true;
 
-    // Do a dance with active workspaces: Hyprland will only properly render the
-    // current active one so make the workspace active before rendering it, etc
     const PHLWORKSPACE start_workspace = monitor->m_activeWorkspace;
-    Animation::Workspace::startAnimation(
-        start_workspace,
-        Animation::Workspace::ANIMATION_TYPE_OUT,
-        false,
-        true
-    );
-    start_workspace->setVisible(false);
+    const PHLWORKSPACE big_ws = start_workspace;
+    const bool linear_blur = (bool)HTConfig::value<Config::INTEGER>("linear:blur");
 
-    const PHLWORKSPACE big_ws = monitor->m_activeWorkspace;
-
+    // Render the active workspace with its live render offset, alpha, and visibility
+    // untouched so ongoing workspace slide/swipe animations continue smoothly.
     rendering_standard_ws = true;
-    monitor->m_activeWorkspace = big_ws;
-    Animation::Workspace::startAnimation(
-        start_workspace,
-        Animation::Workspace::ANIMATION_TYPE_IN,
-        false,
-        true
-    );
-    big_ws->setVisible(true);
+    rendering_thumbnail_ws = WORKSPACE_INVALID;
 
     // use pixel size for geometry
     CBox mon_box = {{0, 0}, monitor->m_pixelSize};
@@ -368,17 +374,10 @@ void HTLayoutLinear::render(CRenderContext& ctx) {
     CRectPassElement::SRectData blur_data;
     blur_data.color = CHyprColor(0, 0, 0, dim_opacity->value());
     blur_data.box = mon_box;
-    blur_data.blur = (bool)HTConfig::value<Config::INTEGER>("linear:blur");
+    blur_data.blur = linear_blur;
     blur_data.blurA = blur_strength->value();
     IHyprRenderer::addPassElement(ctx, makeUnique<CRectPassElement>(blur_data));
 
-    Animation::Workspace::startAnimation(
-        start_workspace,
-        Animation::Workspace::ANIMATION_TYPE_OUT,
-        false,
-        true
-    );
-    big_ws->setVisible(false);
     rendering_standard_ws = false;
 
     CBox view_box = {
@@ -387,41 +386,95 @@ void HTLayoutLinear::render(CRenderContext& ctx) {
     };
 
     CRectPassElement::SRectData data;
-    data.color = CHyprColor {HTConfig::value<Config::INTEGER>("bg_color")}.stripA();
+    data.color = CHyprColor {HTConfig::value<Config::INTEGER>("bg_color")};
     data.box = view_box;
+    if (linear_blur && data.color.a < 1.f) {
+        data.blur = true;
+        data.blurA = blur_strength->value();
+    }
     IHyprRenderer::addPassElement(ctx, makeUnique<CRectPassElement>(data));
 
     build_overview_layout(HT_VIEW_ANIMATING);
 
-    CBox global_mon_box = {monitor->m_position, monitor->m_transformedSize};
-    for (const auto& [ws_id, ws_layout] : overview_layout) {
-        // Could be nullptr, in which we render only layers
-        const PHLWORKSPACE workspace = find_workspace(ws_id);
+    // Snapshot workspace visibility/force-rendering flags and render each thumbnail
+    // using static zero offset and full alpha rather than calling startAnimation(),
+    // preserving live workspace animations and preventing window bleed across tiles.
+    if (monitor->m_transformedSize.x > 0) {
+        struct SavedWSFlags {
+            PHLWORKSPACE ws;
+            bool visible;
+            bool force_rendering;
+        };
+        std::vector<SavedWSFlags> saved_ws_flags;
+        for (PHLWORKSPACE ws : State::workspaceState()->workspacesCopy()) {
+            if (ws == nullptr || ws->m_monitor != monitor
+                || ws->type() == Workspace::eWorkspaceType::SPECIAL)
+                continue;
+            saved_ws_flags.push_back({ws, ws->visible(), ws->m_forceRendering});
+            ws->setVisible(false);
+            ws->m_forceRendering = false;
+        }
 
-        CBox global_box = {ws_layout.box.pos() + monitor->m_position, ws_layout.box.size()};
-        if (global_box.intersection(global_mon_box).empty())
-            continue;
+        CScopeGuard restore_ws_guard([&] {
+            rendering_thumbnail_ws = WORKSPACE_INVALID;
+            for (const auto& entry : saved_ws_flags) {
+                if (entry.ws == nullptr)
+                    continue;
+                entry.ws->setVisible(entry.visible);
+                entry.ws->m_forceRendering = entry.force_rendering;
+            }
+            monitor->m_activeWorkspace = start_workspace;
+        });
 
-        const Config::CGradientValueData border_col = workspace == big_ws ? *ACTIVECOL : *INACTIVECOL;
-        CBox border_box = ws_layout.box;
+        CBox global_mon_box = {monitor->m_position, monitor->m_transformedSize};
+        for (const auto& [ws_id, ws_layout] : overview_layout) {
+            // Could be nullptr, in which we render only layers
+            const PHLWORKSPACE workspace = find_workspace(ws_id);
 
-        CBorderPassElement::SBorderData data;
-        data.box = border_box;
-        data.grad1 = border_col;
-        data.borderSize = BORDERSIZE;
-        IHyprRenderer::addPassElement(ctx, makeUnique<CBorderPassElement>(data));
+            CBox global_box = {ws_layout.box.pos() + monitor->m_position, ws_layout.box.size()};
+            if (global_box.intersection(global_mon_box).empty())
+                continue;
 
-        render_workspace_at_box(ctx, monitor, workspace, time, ws_layout.box);
+            const float ws_scale = ws_layout.box.w / monitor->m_transformedSize.x;
+            if (ws_scale <= 0.f)
+                continue;
+
+            const Config::CGradientValueData border_col =
+                workspace == big_ws ? *ACTIVECOL : *INACTIVECOL;
+            CBox border_box = ws_layout.box;
+
+            CBorderPassElement::SBorderData bdata;
+            bdata.box = border_box;
+            bdata.grad1 = border_col;
+            bdata.borderSize = BORDERSIZE;
+            IHyprRenderer::addPassElement(ctx, makeUnique<CBorderPassElement>(bdata));
+
+            CBox render_box = {ws_layout.box.pos() / ws_scale, ws_layout.box.size()};
+
+            rendering_thumbnail_ws = ws_id;
+            if (workspace != nullptr) {
+                std::swap(workspace->m_renderOffset, static_zero_offset);
+                std::swap(workspace->m_alpha, static_full_alpha);
+                workspace->setVisible(true);
+                monitor->m_activeWorkspace = workspace;
+            }
+
+            ((render_workspace_t)(render_workspace_hook->m_original))(
+                g_pHyprRenderer.get(),
+                ctx,
+                monitor,
+                workspace,
+                time,
+                render_box
+            );
+
+            if (workspace != nullptr) {
+                workspace->setVisible(false);
+                std::swap(workspace->m_renderOffset, static_zero_offset);
+                std::swap(workspace->m_alpha, static_full_alpha);
+            }
+        }
     }
-
-    monitor->m_activeWorkspace = start_workspace;
-    Animation::Workspace::startAnimation(
-        start_workspace,
-        Animation::Workspace::ANIMATION_TYPE_IN,
-        false,
-        true
-    );
-    start_workspace->setVisible(true);
 
     // Render dragged window at mouse cursor
     const PHTVIEW cursor_view = ht_manager->get_view_from_cursor();
