@@ -593,7 +593,7 @@ void HTLayoutGrid::render(CRenderContext& ctx) {
     start_workspace->setVisible(true);
 
     if (HTConfig::value<Config::INTEGER>("grid:selection_outline")) {
-        if (const auto it = overview_layout.find(start_workspace->m_id);
+        if (const auto it = overview_layout.find(get_ws_id(start_workspace));
             it != overview_layout.end() && tile_visible(it->second.box)) {
             static auto PGAPS = CConfigValue<Config::IComplexConfigValue>("general:gaps_out");
             static auto PROUND = CConfigValue<Config::INTEGER>("decoration:rounding");
@@ -622,7 +622,7 @@ void HTLayoutGrid::render(CRenderContext& ctx) {
                     selector.grad1 = Config::CGradientValueData{CHyprColor{color}};
                 selector.borderSize = shape->border;
                 selector.round = shape->radius;
-                g_pHyprRenderer->m_renderPass.add(makeUnique<CBorderPassElement>(selector));
+                IHyprRenderer::addPassElement(ctx, makeUnique<CBorderPassElement>(selector));
             }
         }
     }
