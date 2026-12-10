@@ -271,7 +271,13 @@ void HTLayoutGrid::on_move_swipe(Vector2D delta) {
     const CBox min_ws = calculate_ws_box(0, 0, HT_VIEW_CLOSED);
     const CBox max_ws = calculate_ws_box(COLS - 1, ROWS - 1, HT_VIEW_CLOSED);
 
-    Vector2D new_offset = offset->value() + delta / MOVE_DISTANCE * max_ws.w;
+    // Scale each axis by the workspace dimension it travels over. Using the
+    // width for both axes makes vertical swipes 16:9 faster than horizontal.
+    const Vector2D move_delta = {
+        delta.x / MOVE_DISTANCE * max_ws.w,
+        delta.y / MOVE_DISTANCE * max_ws.h
+    };
+    Vector2D new_offset = offset->value() + move_delta;
     new_offset = new_offset.clamp(Vector2D {-max_ws.x, -max_ws.y}, Vector2D {-min_ws.x, -min_ws.y});
 
     offset->resetAllCallbacks();
