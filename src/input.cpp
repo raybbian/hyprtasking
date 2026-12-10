@@ -385,10 +385,19 @@ bool HTManager::swipe_update(IPointer::SSwipeUpdateEvent e) {
             if (cursor_view->active) {
                 return res;
             } else {
+                const bool was_navigating = cursor_view->navigating;
+
                 swipe_state = HT_SWIPE_MOVE;
                 cursor_view->navigating = true;
 
-                cursor_view->layout->init_position();
+                // If a workspace transition is still animating, keep the current
+                // offset so this swipe takes over from what is on screen instead
+                // of warping to the already-selected target workspace.
+                if (!was_navigating)
+                    cursor_view->layout->init_position();
+                else
+                    cursor_view->layout->build_overview_layout(HT_VIEW_CLOSED);
+
                 // need to schedule frames for monitor, otherwise the screen doesn't re-render
                 g_pHyprRenderer->damageMonitor(cursor_monitor);
                 cursor_monitor->scheduleFrame();
