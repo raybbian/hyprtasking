@@ -25,3 +25,8 @@ void render_workspace_at_box(
     const Time::steady_tp& time,
     CBox box
 );
+
+inline constexpr bool
+tile_accepts_window(bool rendering_tile, bool pinned, bool special, bool matches_tile) {
+    return !rendering_tile || pinned || special || matches_tile;
+}

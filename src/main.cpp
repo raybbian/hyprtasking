@@ -27,10 +27,12 @@
 
 #include "config.hpp"
 #include "config/ConfigManager.hpp"
+#include "desktop/view/window/Window.hpp"
 #include "globals.hpp"
 #include "layout/grid.hpp"
 #include "overview.hpp"
 #include "types.hpp"
+#include "render.hpp"
 
 using namespace Config::Actions;
 using namespace Config::Values;
@@ -411,6 +413,15 @@ hook_blur_optimizations(void* thisptr, CRenderContext& ctx, PHLLS pLayer, PHLWIN
 }
 
 static bool hook_should_render_window(void* thisptr, PHLWINDOW window, PHLMONITOR monitor) {
+    if (window != nullptr && monitor != nullptr && window->m_workspace != nullptr
+        && !tile_accepts_window(
+            ht_rendering_ws_tile,
+            window->m_state == Desktop::View::eWindowState::WINDOW_STATE_PINNED,
+            window->onSpecialWorkspace(),
+            window->m_workspace == monitor->m_activeWorkspace
+        ))
+        return false;
+
     bool ori_result =
         ((should_render_window_t)(should_render_window_hook->m_original))(thisptr, window, monitor);
     if (ht_manager == nullptr || !ht_manager->has_active_view())
