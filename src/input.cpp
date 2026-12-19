@@ -295,7 +295,7 @@ bool HTManager::on_key(IKeyboard::SKeyEvent event) {
 
     // Leave compositor shortcuts available, including the overview toggle.
     if (g_pInputManager->getModsFromAllKBs()
-        & (HL_MODIFIER_CTRL | HL_MODIFIER_ALT | HL_MODIFIER_META))
+        & (Input::eKeyboardModifiers::HL_MODIFIER_CTRL | Input::eKeyboardModifiers::HL_MODIFIER_ALT | Input::eKeyboardModifiers::HL_MODIFIER_META))
         return false;
 
     const PHTVIEW cursor_view = get_view_from_cursor();
