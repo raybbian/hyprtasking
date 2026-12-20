@@ -147,7 +147,7 @@ DISPATCHER(toggle) {
             ht_manager->show_all_views();
     } else if (arg == "cursor" || arg == "") {
         if (ht_manager->cursor_view_active())
-            ht_manager->hide_all_views();
+            ht_manager->hide_cursor_view();
         else
             ht_manager->show_cursor_view();
     } else {
@@ -798,6 +798,7 @@ static void init_config() {
     addConfigValue(CFloatValue, "border_size", "border size", 4.f);
     addConfigValue(CIntValue, "exit_on_hovered", "exit on hovered", 0);
     addConfigValue(CIntValue, "warp_on_move_window", "warp on move window", 1);
+    addConfigValue(CBoolValue, "mouse_closes_all", "mouse closes all", 0);
     addConfigValue(CIntValue, "close_overview_on_reload", "close overview on reload", 1);
 
     addConfigValue(CIntValue, "drag_button", "drag button", BTN_LEFT);

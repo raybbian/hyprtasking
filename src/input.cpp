@@ -275,11 +275,18 @@ bool HTManager::exit_to_workspace() {
     if (!cursor_view->active || !cursor_view->layout->should_manage_mouse())
         return false;
 
-    for (PHTVIEW view : views) {
-        if (view == nullptr)
-            continue;
-        view->hide(true);
+    if (HTConfig::value<Config::BOOL>("mouse_closes_all")) {
+        // not calling hide_all_views()
+        // because we need to pass exit_on_mouse = true
+        for (PHTVIEW view : views) {
+            if (view == nullptr)
+                continue;
+            view->hide(true);
+        }
+    } else {
+        cursor_view->hide(true);
     }
+
     return true;
 }
 

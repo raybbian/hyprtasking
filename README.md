@@ -163,6 +163,7 @@ hl.config({
       border_size = 2,
       exit_on_hovered = false,
       warp_on_move_window = 1,
+      mouse_closes_all = false,
       close_overview_on_reload = false,
 
       -- for other mouse buttons see <linux/input-event-codes.h>
@@ -246,6 +247,7 @@ plugin {
         border_size = 2
         exit_on_hovered = false
         warp_on_move_window = 1
+        mouse_closes_all = false
         close_overview_on_reload = false
 
         drag_button = 0x110 # left mouse button
@@ -303,7 +305,7 @@ plugin {
         - otherwise all overviews will be hidden
     - if the argument is `cursor` or no argument is given, then
         - if current monitor's overview is hidden, then it will be shown
-        - otherwise all overviews will be hidden
+        - otherwise current monitor's overview will be hidden
 
 - `hyprtasking:move, ARG` takes in 1 argument that is one of `up`, `down`, `left`, `right`, `in`, `out`
     - when dispatched, hyprtasking will switch workspaces with a nice animation
@@ -344,6 +346,7 @@ All options are prefixed with `plugin:hyprtasking:`.
 | `border_size` | `float` | The width in logical pixels of the borders around workspaces | `4.f` |
 | `exit_on_hovered` | `int` | If true, hiding the workspace will exit to the hovered workspace instead of the active workspace. | `false` |
 | `warp_on_move_window` | `int` | Works the same as `cursor:warp_on_change_workspace` (see [wiki](https://wiki.hypr.land/Configuring/Variables/#cursor)) but with the `hyprtasking:movewindow` dispatcher. <br> `cursor:warp_on_change_workspace` works only with the `hyprtasking:move` dispatcher | `1` |
+| `mouse_closes_all` | `bool` | Close overview on all monitors when using `select_button` (right mouse button by default)  | `false` |
 | `close_overview_on_reload` | `int` | Whether to close the overview if its layout type did not change after a Hyprland config reload | `true` |
 | `drag_button` | `int` | The mouse button to use to drag windows around | `0x110` |
 | `select_button` | `int` | The mouse button to use to select a workspace | `0x111` |

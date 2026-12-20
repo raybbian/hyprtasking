@@ -25,6 +25,7 @@ class HTManager {
     void show_all_views();
     void hide_all_views();
     void show_cursor_view();
+    void hide_cursor_view();
 
     void refresh_all_grid_caches();
     void remove_view_for_monitor_id(MONITORID mid);
