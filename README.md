@@ -113,9 +113,15 @@ hyprctl plugin load "$(realpath libhyprtasking.so)"
 - Workspace Transitioning:
     - Open the overlay, then use **right click** to switch to a workspace
     - Use the directional dispatchers `hyprtasking:move` to switch to a workspace
+    - In the grid layout with more than one layer, **scroll** (mouse wheel or touchpad)
+      over the open overlay to switch layers. Scrolling is not passed to the windows
+      underneath while the overlay is open.
     - With `jump.enabled` enabled, press the label shown over a workspace to jump to it
       (`1`-`9`, `0`, then `a`-`z`). Set `jump.show_workspace_names` to display
       workspace names such as `A1` instead of the keyboard jump labels.
+    - Release Ctrl, Alt, and Super on all keyboards before pressing a jump label.
+      Those modifiers keep compositor shortcuts available. Shift is allowed for keyboard
+      layouts that need it to type a label, such as French number keys.
 - Window management:
     - **Left click** to drag and drop windows around
 
@@ -157,6 +163,7 @@ hl.config({
       border_size = 2,
       exit_on_hovered = false,
       warp_on_move_window = 1,
+      mouse_closes_all = false,
       close_overview_on_reload = false,
 
       -- for other mouse buttons see <linux/input-event-codes.h>
@@ -187,6 +194,12 @@ hl.config({
         layers = 2,
         loop_layers = true,
         gaps_use_aspect_ratio = true,
+        animation = {
+          -- -1 inherits Hyprland's workspaces animation; 0 disables; 1 enables.
+          enabled = -1,
+          speed = 3.5,
+          bezier = "default",
+        },
       },
 
       linear = {
@@ -234,6 +247,7 @@ plugin {
         border_size = 2
         exit_on_hovered = false
         warp_on_move_window = 1
+        mouse_closes_all = false
         close_overview_on_reload = false
 
         drag_button = 0x110 # left mouse button
@@ -263,6 +277,12 @@ plugin {
             layers = 2
             loop_layers = true
             gaps_use_aspect_ratio = true
+            animation {
+                # -1 inherits Hyprland's workspaces animation; 0 disables; 1 enables.
+                enabled = -1
+                speed = 3.5
+                bezier = default
+            }
         }
 
         linear {
@@ -285,7 +305,7 @@ plugin {
         - otherwise all overviews will be hidden
     - if the argument is `cursor` or no argument is given, then
         - if current monitor's overview is hidden, then it will be shown
-        - otherwise all overviews will be hidden
+        - otherwise current monitor's overview will be hidden
 
 - `hyprtasking:move, ARG` takes in 1 argument that is one of `up`, `down`, `left`, `right`, `in`, `out`
     - when dispatched, hyprtasking will switch workspaces with a nice animation
@@ -326,6 +346,7 @@ All options are prefixed with `plugin:hyprtasking:`.
 | `border_size` | `float` | The width in logical pixels of the borders around workspaces | `4.f` |
 | `exit_on_hovered` | `int` | If true, hiding the workspace will exit to the hovered workspace instead of the active workspace. | `false` |
 | `warp_on_move_window` | `int` | Works the same as `cursor:warp_on_change_workspace` (see [wiki](https://wiki.hypr.land/Configuring/Variables/#cursor)) but with the `hyprtasking:movewindow` dispatcher. <br> `cursor:warp_on_change_workspace` works only with the `hyprtasking:move` dispatcher | `1` |
+| `mouse_closes_all` | `bool` | Close overview on all monitors when using `select_button` (right mouse button by default)  | `false` |
 | `close_overview_on_reload` | `int` | Whether to close the overview if its layout type did not change after a Hyprland config reload | `true` |
 | `drag_button` | `int` | The mouse button to use to drag windows around | `0x110` |
 | `select_button` | `int` | The mouse button to use to select a workspace | `0x111` |
@@ -341,6 +362,9 @@ All options are prefixed with `plugin:hyprtasking:`.
 | `grid:layers` | `int` | The number of layers for grid layout, the third dimension | `1` |
 | `grid:loop_layers` | `int` | When enabled, moving back on the first layer will wrap around to the last layer. The reverse also works | `true` |
 | `grid:gaps_use_aspect_ratio` | `int` | When enabled, vertical gaps will be scaled to match the monitor's aspect ratio | `false` |
+| `grid:animation:enabled` | `int` | Whether to use the independent grid animation. `-1` inherits Hyprland's `workspaces` animation, `0` disables animation, and `1` enables it. | `-1` |
+| `grid:animation:speed` | `float` | Duration of the independent grid animation in 100 ms increments. Values below `0.1` are clamped to `0.1`. | `3.5f` |
+| `grid:animation:bezier` | `string` | Hyprland bezier curve used by the independent grid animation. | `default` |
 | `linear:top` | `int` | Whether or not to position the overview on top of the screen | `false` |
 | `linear:blur` | `int` | Whether or not to blur the dimmed area | `true` |
 | `linear:height` | `float` | The height of the linear overlay in logical pixels | `300.f` |

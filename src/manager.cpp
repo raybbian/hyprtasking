@@ -117,6 +117,12 @@ void HTManager::show_cursor_view() {
         view->show();
 }
 
+void HTManager::hide_cursor_view() {
+    const PHTVIEW view = get_view_from_cursor();
+    if (view != nullptr)
+        view->hide(false);
+}
+
 void HTManager::reset() {
     swipe_state = HT_SWIPE_NONE;
     swipe_amt = 0.0;

@@ -9,7 +9,6 @@
 #include <hyprland/src/desktop/DesktopTypes.hpp>
 #include <hyprland/src/helpers/AnimatedVariable.hpp>
 #include <hyprland/src/animation/AnimationManager.hpp>
-#include <hyprland/src/animation/WorkspaceAnimationController.hpp>
 #include <hyprland/src/config/shared/animation/AnimationTree.hpp>
 #include <hyprland/src/managers/input/InputManager.hpp>
 #include <hyprland/src/config/shared/workspace/WorkspaceRuleManager.hpp>
@@ -32,17 +31,17 @@
 using Hyprutils::Utils::CScopeGuard;
 
 HTLayoutGrid::HTLayoutGrid(VIEWID new_view_id) : HTLayoutBase(new_view_id) {
-    auto &anim_tree = Config::animationTree();
+    const auto animation_config = HTConfig::gridAnimationConfig();
     Animation::mgr()->createAnimation(
         {0, 0},
         offset,
-        anim_tree->getAnimationPropertyConfig("workspaces"),
+        animation_config,
         AVARDAMAGE_NONE
     );
     Animation::mgr()->createAnimation(
         1.f,
         scale,
-        anim_tree->getAnimationPropertyConfig("workspaces"),
+        animation_config,
         AVARDAMAGE_NONE
     );
 
@@ -271,7 +270,13 @@ void HTLayoutGrid::on_move_swipe(Vector2D delta) {
     const CBox min_ws = calculate_ws_box(0, 0, HT_VIEW_CLOSED);
     const CBox max_ws = calculate_ws_box(COLS - 1, ROWS - 1, HT_VIEW_CLOSED);
 
-    Vector2D new_offset = offset->value() + delta / MOVE_DISTANCE * max_ws.w;
+    // Scale each axis by the workspace dimension it travels over. Using the
+    // width for both axes makes vertical swipes 16:9 faster than horizontal.
+    const Vector2D move_delta = {
+        delta.x / MOVE_DISTANCE * max_ws.w,
+        delta.y / MOVE_DISTANCE * max_ws.h
+    };
+    Vector2D new_offset = offset->value() + move_delta;
     new_offset = new_offset.clamp(Vector2D {-max_ws.x, -max_ws.y}, Vector2D {-min_ws.x, -min_ws.y});
 
     offset->resetAllCallbacks();
@@ -321,6 +326,17 @@ void HTLayoutGrid::close_open_lerp(float perc) {
     offset->setValueAndWarp(new_pos);
 }
 
+void HTLayoutGrid::schedule_animation_frames() {
+    offset->setUpdateCallback([this](auto) {
+        const PHLMONITOR monitor = get_monitor();
+        if (monitor == nullptr)
+            return;
+
+        g_pHyprRenderer->damageMonitor(monitor);
+        monitor->scheduleFrame();
+    });
+}
+
 void HTLayoutGrid::on_show(CallbackFun on_complete) {
     CScopeGuard x([this, &on_complete] {
         if (on_complete != nullptr)
@@ -330,6 +346,11 @@ void HTLayoutGrid::on_show(CallbackFun on_complete) {
     const PHLMONITOR monitor = get_monitor();
     if (monitor == nullptr)
         return;
+
+    const auto animation_config = HTConfig::gridAnimationConfig();
+    scale->setConfig(animation_config);
+    offset->setConfig(animation_config);
+    schedule_animation_frames();
 
     *scale = calculate_ws_box(0, 0, HT_VIEW_OPENED).w / monitor->m_transformedSize.x; // 1 / ROWS
     // Offset for the whole grid of workspaces
@@ -346,6 +367,11 @@ void HTLayoutGrid::on_hide(CallbackFun on_complete) {
     if (monitor == nullptr)
         return;
 
+    const auto animation_config = HTConfig::gridAnimationConfig();
+    scale->setConfig(animation_config);
+    offset->setConfig(animation_config);
+    schedule_animation_frames();
+
     build_overview_layout(HT_VIEW_CLOSED);
     *scale = 1.;
     // End workspace to end up on
@@ -361,6 +387,11 @@ void HTLayoutGrid::on_move(WORKSPACEID old_id, WORKSPACEID new_id, CallbackFun o
     const PHTVIEW par_view = ht_manager->get_view_from_id(view_id);
     if (par_view == nullptr || par_view->active)
         return;
+
+    const auto animation_config = HTConfig::gridAnimationConfig();
+    scale->setConfig(animation_config);
+    offset->setConfig(animation_config);
+    schedule_animation_frames();
 
     // prevent the thing from animating
     if (const PHLWORKSPACE old_ws = find_workspace(old_id))
@@ -487,9 +518,6 @@ void HTLayoutGrid::build_overview_layout(HTViewStage stage) {
     const int ROWS = HTConfig::value<Config::INTEGER>("grid:rows");
     const int COLS = HTConfig::value<Config::INTEGER>("grid:cols");
 
-    const PHLMONITOR last_monitor = Desktop::focusState()->monitor();
-    Desktop::focusState()->rawMonitorFocus(monitor);
-
     overview_layout.clear();
     for (int y = 0; y < ROWS; y++) {
         for (int x = 0; x < COLS; x++) {
@@ -501,9 +529,6 @@ void HTLayoutGrid::build_overview_layout(HTViewStage stage) {
             overview_layout[ws_id] = HTWorkspace {x, y, ws_box};
         }
     }
-
-    if (last_monitor != nullptr)
-        Desktop::focusState()->rawMonitorFocus(last_monitor);
 }
 
 // Render each visible workspace directly into its grid tile via a scaled
@@ -545,9 +570,6 @@ void HTLayoutGrid::render(CRenderContext& ctx) {
     const PHLWORKSPACE start_workspace = monitor->m_activeWorkspace;
     if (start_workspace == nullptr)
         return;
-    Animation::Workspace::startAnimation(
-        start_workspace, Animation::Workspace::ANIMATION_TYPE_OUT, false, true
-    );
     start_workspace->setVisible(false);
 
     CBox global_mon_box = {monitor->m_position, monitor->m_transformedSize};
@@ -585,9 +607,6 @@ void HTLayoutGrid::render(CRenderContext& ctx) {
         render_workspace_at_box(ctx, monitor, start_workspace, time, it->second.box);
 
     monitor->m_activeWorkspace = start_workspace;
-    Animation::Workspace::startAnimation(
-        start_workspace, Animation::Workspace::ANIMATION_TYPE_IN, false, true
-    );
     start_workspace->setVisible(true);
 
     g_pHyprRenderer->damageMonitor(monitor);
@@ -605,7 +624,10 @@ void HTLayoutGrid::render(CRenderContext& ctx) {
     const Vector2D mouse_coords = g_pInputManager->getMouseCoordsInternal();
     const CBox window_box = dragged_window->getWindowMainSurfaceBox()
                                 .translate(-mouse_coords)
-                                .scale(cursor_view->layout->drag_window_scale())
+                                .scale(ht_manager->drag_preview_scale(
+                                    dragged_window,
+                                    cursor_view->layout->drag_window_scale()
+                                ))
                                 .translate(mouse_coords);
     if (!window_box.intersection(monitor->logicalBox()).empty())
         render_window_at_box(ctx, dragged_window, monitor, time, window_box);

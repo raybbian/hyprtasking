@@ -1,5 +1,6 @@
 #include <linux/input-event-codes.h>
 
+#include <chrono>
 #include <cmath>
 
 #include <hyprland/src/Compositor.hpp>
@@ -27,10 +28,12 @@
 
 #include "config.hpp"
 #include "config/ConfigManager.hpp"
+#include "desktop/view/window/Window.hpp"
 #include "globals.hpp"
 #include "layout/grid.hpp"
 #include "overview.hpp"
 #include "types.hpp"
+#include "render.hpp"
 
 using namespace Config::Actions;
 using namespace Config::Values;
@@ -144,7 +147,7 @@ DISPATCHER(toggle) {
             ht_manager->show_all_views();
     } else if (arg == "cursor" || arg == "") {
         if (ht_manager->cursor_view_active())
-            ht_manager->hide_all_views();
+            ht_manager->hide_cursor_view();
         else
             ht_manager->show_cursor_view();
     } else {
@@ -296,6 +299,7 @@ static void hook_render_texture(
     };
     data.damage = &full_damage;
     data.clipRegion = {};
+    data.round = ht_scaled_radius(data.round, render_modif.combinedScale());
     const CBox saved_clip_box = render_data.clipBox;
     render_data.clipBox = CBox {};
 
@@ -355,7 +359,12 @@ static void render_border_scaled(
         return;
     }
     render_modif.applyToBox(box);
-    data.borderSize = std::round(data.borderSize * render_modif.combinedScale());
+
+    const float scale = render_modif.combinedScale();
+    data.round = ht_scaled_radius(data.round, scale);
+    data.outerRound = ht_scaled_outer_radius(data.outerRound, scale);
+    data.borderSize = std::round(data.borderSize * scale);
+
     const auto saved_modif = render_modif;
     render_modif.enabled = false;
     call_original();
@@ -411,6 +420,15 @@ hook_blur_optimizations(void* thisptr, CRenderContext& ctx, PHLLS pLayer, PHLWIN
 }
 
 static bool hook_should_render_window(void* thisptr, PHLWINDOW window, PHLMONITOR monitor) {
+    if (window != nullptr && monitor != nullptr && window->m_workspace != nullptr
+        && !tile_accepts_window(
+            ht_rendering_ws_tile,
+            window->m_state == Desktop::View::eWindowState::WINDOW_STATE_PINNED,
+            window->onSpecialWorkspace(),
+            window->m_workspace == monitor->m_activeWorkspace
+        ))
+        return false;
+
     bool ori_result =
         ((should_render_window_t)(should_render_window_hook->m_original))(thisptr, window, monitor);
     if (ht_manager == nullptr || !ht_manager->has_active_view())
@@ -468,10 +486,56 @@ static void on_mouse_move(Vector2D c, Event::SCallbackInfo& info) {
     info.cancelled = ht_manager->on_mouse_move();
 }
 
+// Scrolling over the open grid overview switches layers instead of scrolling whatever
+// window happens to be under the cursor. Returns true if the event was handled here.
+//
+// A mouse wheel sends one event per notch with a large delta, a touchpad sends a stream
+// of small ones, so deltas are added up until they amount to about one wheel notch, and
+// layer changes are spaced out so that one swipe does not run through several layers.
+static bool scroll_grid_layers(const IPointer::SAxisEvent& e) {
+    static constexpr double NOTCH = 15.0;
+    static constexpr auto MIN_INTERVAL = std::chrono::milliseconds(250);
+    static constexpr auto IDLE_RESET = std::chrono::milliseconds(300);
+
+    static double accumulated = 0.0;
+    static std::chrono::steady_clock::time_point last_event;
+    static std::chrono::steady_clock::time_point last_change;
+
+    const PHTVIEW cursor_view = ht_manager->get_view_from_cursor();
+    if (cursor_view == nullptr || !cursor_view->active)
+        return false;
+    if (cursor_view->layout->layout_name() != "grid")
+        return false;
+
+    // From here on the event belongs to the overview, even if it changes nothing.
+    if (e.axis != WL_POINTER_AXIS_VERTICAL_SCROLL)
+        return true;
+    if (HTConfig::value<Config::INTEGER>("grid:layers") <= 1)
+        return true;
+
+    const auto now = std::chrono::steady_clock::now();
+    if (now - last_event > IDLE_RESET)
+        accumulated = 0.0;
+    last_event = now;
+
+    accumulated += e.delta;
+    if (std::abs(accumulated) < NOTCH)
+        return true;
+
+    const bool forward = accumulated > 0.0;
+    accumulated = 0.0;
+    if (now - last_change < MIN_INTERVAL)
+        return true;
+    last_change = now;
+
+    change_layer(forward ? "+1" : "-1", false);
+    return true;
+}
+
 static void on_mouse_axis(IPointer::SAxisEvent e, Event::SCallbackInfo& info) {
     if (ht_manager == nullptr)
         return;
-    info.cancelled = ht_manager->on_mouse_axis(e.delta);
+    info.cancelled = ht_manager->on_mouse_axis(e.delta) || scroll_grid_layers(e);
 }
 
 static void on_swipe_begin(IPointer::SSwipeBeginEvent e, Event::SCallbackInfo& info) {
@@ -734,6 +798,7 @@ static void init_config() {
     addConfigValue(CFloatValue, "border_size", "border size", 4.f);
     addConfigValue(CIntValue, "exit_on_hovered", "exit on hovered", 0);
     addConfigValue(CIntValue, "warp_on_move_window", "warp on move window", 1);
+    addConfigValue(CBoolValue, "mouse_closes_all", "mouse closes all", 0);
     addConfigValue(CIntValue, "close_overview_on_reload", "close overview on reload", 1);
 
     addConfigValue(CIntValue, "drag_button", "drag button", BTN_LEFT);
@@ -761,8 +826,11 @@ static void init_config() {
     addConfigValue(CIntValue, "grid:loop_layers", "loop layers", 1);
     addConfigValue(CIntValue, "grid:loop", "loop", 0);
     addConfigValue(CIntValue, "grid:gaps_use_aspect_ratio", "gaps use aspect ratio", 0);
+    addConfigValue(CIntValue, "grid:animation:enabled", "custom grid animation enabled", -1);
+    addConfigValue(CFloatValue, "grid:animation:speed", "custom grid animation speed", 3.5f);
+    addConfigValue(CStringValue, "grid:animation:bezier", "custom grid animation bezier", "default");
 
-    //linear specific
+    // linear specific
     addConfigValue(CIntValue, "linear:blur", "blur", 1);
     addConfigValue(CFloatValue, "linear:height", "height", 300.f);
     addConfigValue(CFloatValue, "linear:scroll_speed", "scroll speed", 1.f);
